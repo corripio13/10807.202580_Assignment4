@@ -1,0 +1,150 @@
+---
+title: "Pharmaceutical Industry Cluster Analysis"
+author: "Hayden L."
+date: "10/24/2025"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+```
+
+# Introduction
+
+This analysis clusters the 21 pharmaceutical firms using the **numerical variables** from the provided dataset (variables 1–9). The goals are to (a) form and justify clusters (b) interpret clusters using the numeric variables (c) examine patterns in the unused variables (10–12) and (d) name the clusters.
+
+# Data load and inspection
+
+```{r load}
+df <- read.csv("Pharmaceuticals.csv", stringsAsFactors = FALSE)
+print(dim(df))
+print(names(df))
+head(df)
+```
+
+*Note: variables used for clustering are the first 9 numeric columns.*
+
+# Preprocessing and variable choices
+
+I standardized the numeric variables so each variable contributes equally (z-scores).
+
+```{r preprocess}
+X <- df[, sapply(df, is.numeric)]
+
+X[is.na(X)] <- lapply(X, function(col) mean(col, na.rm = TRUE))
+
+Xs <- scale(X)
+
+cat("Data ready for clustering: ", nrow(Xs), "rows x", ncol(Xs), "columns\n")
+summary(Xs)
+```
+
+# Distance choice and clustering algorithms
+
+I apply two complementary clustering methods:
+- **Hierarchical clustering** with Euclidean distance and Ward's linkage (good for compact spherical clusters).
+- **K-means clustering** on the standardized data (common, fast, easy to interpret).
+
+I choose Euclidean distance because variables are standardized. Ward's method minimizes within-cluster variance. K-means is used to refine centroids after inspecting hierarchical suggestions.
+
+```{r hclust}
+d <- dist(Xs, method = "euclidean")
+hc <- hclust(d, method = "ward.D2")
+plot(hc, main = "Hierarchical clustering (Ward) dendrogram", xlab="", sub="")
+rect.hclust(hc, k = 3, border = 2:5)
+```
+
+# Choosing number of clusters
+
+I use **average silhouette width** and **gap statistic** to guide the number of clusters (k).
+
+```{r choose_k, message=FALSE}
+library(cluster)
+library(factoextra)
+# silhouette for k = 2..6
+sil_width <- sapply(2:6, function(k){
+  km <- kmeans(Xs, centers = k, nstart = 25)
+  ss <- silhouette(km$cluster, dist(Xs))
+  mean(ss[,3])
+})
+sil_table <- data.frame(k = 2:6, sil_width = sil_width)
+print(sil_table)
+# please work
+fviz_nbclust(Xs, kmeans, method = "gap_stat", nboot = 50) + ggtitle("Gap statistic (kmeans)")
+```
+
+# K-means clustering and cluster profiles
+
+```{r kmeans}
+set.seed(123)
+k <- 3
+km <- kmeans(Xs, centers = k, nstart = 50)
+
+df$cluster_km <- factor(km$cluster)
+
+table(df$cluster_km)
+
+centroids_scaled <- km$centers
+centroids_orig <- sweep(centroids_scaled, 2, attr(Xs, "scaled:scale"), "*")
+centroids_orig <- sweep(centroids_orig, 2, attr(Xs, "scaled:center"), "+")
+centroids_scaled
+centroids_orig
+```
+
+# Interpretation of clusters (numerical variables)
+
+For each cluster, we summarize mean values and provide qualitative labels.
+
+```{r cluster_summary}
+library(dplyr)
+
+num_names <- colnames(X)  # numeric columns used for clustering
+
+summary_table <- df %>%
+  group_by(cluster_km) %>%
+  summarise(across(all_of(num_names),
+                   list(mean = ~mean(.x, na.rm = TRUE),
+                        sd   = ~sd(.x, na.rm = TRUE)),
+                   .names = "{col}_{fn}"))
+
+summary_table
+```
+
+Numeric patterns: high MarketCap, high ROE, high leverage, etc., to characterize clusters (e.g., "Large diversified pharma", "High-growth small-cap biotech", "Value/low-growth").
+
+# Check external variables (10–12)
+
+```{r external_vars}
+# variable 10 assumed to be median recommendation; 11 & 12 assumed to be HQ location and exchange
+if(ncol(df) >= 12){
+  table(df$cluster_km, df[,10])
+  table(df$cluster_km, df[,11])
+  table(df$cluster_km, df[,12])
+} else {
+  cat("Not enough columns to show external variables tables.\n")
+}
+```
+
+We inspect whether clusters correspond to recommendation, headquarters location or exchange listing.
+
+# Naming clusters
+
+Based on cluster summaries above, accurate names are assigned, e.g., **"Large Diversified"**, **"High-growth Small-cap"**, **"Value/Low-growth"**.
+
+# Visualizations
+
+```{r viz}
+num_cols <- colnames(X)  # from preprocessing
+
+pairs(df[, num_cols], col = df$cluster_km,
+      main = "Pairs plot of numeric variables colored by cluster")
+```
+
+# Conclusion
+
+- Standardizing ensures equal weighting; if you prefer to prioritize financial scale measures (MarketCap), apply weights.
+- For reproducibility: set.seed used for k-means above.
+
+```{r save, include=FALSE}
+write.csv(df, "Pharmaceuticals_with_clusters.csv", row.names = FALSE)
+```
